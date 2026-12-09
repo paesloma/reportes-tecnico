@@ -573,7 +573,7 @@ if inc_cotizacion:
             prof_fecha = st.date_input("Fecha", value=f_fec_rep, key="prof_fec")
             prof_telefono = st.text_input("Teléfono", value="", key="prof_tel")
         with cp2:
-            prof_orden = st.text_input("Orden #", value=orden_id.strip(), key="prof_ord")
+            st.text_input("Orden #", value=orden_id.strip(), disabled=True, key="prof_ord_display")
             prof_responsable = st.text_input("Responsable", value="PABLO LOPEZ", key="prof_resp")
 
         st.markdown("#### Detalle")
@@ -608,7 +608,7 @@ if inc_cotizacion:
             "cliente": prof_cliente,
             "fecha": prof_fecha,
             "telefono": prof_telefono,
-            "orden": prof_orden,
+            "orden": orden_id.strip(),
             "responsable": prof_responsable,
             "items": items_prof,
         }
