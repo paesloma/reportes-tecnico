@@ -8,7 +8,7 @@ import os
 # Importaciones de ReportLab (PDF)
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, Table, TableStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, Table, TableStyle, PageBreak
 from reportlab.lib.units import inch
 from reportlab.lib import colors
 
@@ -114,7 +114,157 @@ def agregar_marca_agua(canvas, doc):
         except Exception:
             pass
 
-def generar_pdf(datos, secciones_activas, lista_imgs):
+def construir_hoja_proforma(proforma_data):
+    """Genera los elementos de ReportLab para la hoja de PROFORMA estilo MOTSUR."""
+    elementos = []
+    azul_oscuro = colors.HexColor("#1f4e78")
+    azul_claro = colors.HexColor("#edf2f7")
+    borde_gris = colors.HexColor("#cbd5e1")
+    rojo_motsur = colors.HexColor("#c00000")
+
+    est_motsur = ParagraphStyle('MOTSUR', fontSize=13, fontName='Helvetica-Bold', textColor=colors.white, alignment=1)
+    est_prof_tit = ParagraphStyle('PROFTIT', fontSize=20, fontName='Helvetica-Bold', textColor=azul_oscuro, alignment=2)
+    est_lbl = ParagraphStyle('PLBL', fontSize=8.5, fontName='Helvetica-Bold', textColor=azul_oscuro)
+    est_val = ParagraphStyle('PVAL', fontSize=8.5, fontName='Helvetica', textColor=colors.black, leading=11)
+    est_th = ParagraphStyle('PTH', fontSize=8.5, fontName='Helvetica-Bold', textColor=colors.white, alignment=1)
+    est_td_c = ParagraphStyle('PTDC', fontSize=8.5, fontName='Helvetica', textColor=colors.black, alignment=1)
+    est_td_l = ParagraphStyle('PTDL', fontSize=8.5, fontName='Helvetica', textColor=colors.black, alignment=0)
+    est_td_r = ParagraphStyle('PTDR', fontSize=8.5, fontName='Helvetica', textColor=colors.black, alignment=2)
+    est_nota = ParagraphStyle('PNOTA', fontSize=7.5, fontName='Helvetica', textColor=colors.HexColor("#334155"), leading=10)
+    est_tot_lbl = ParagraphStyle('PTOTL', fontSize=9, fontName='Helvetica-Bold', textColor=rojo_motsur)
+    est_tot_val = ParagraphStyle('PTOTV', fontSize=9.5, fontName='Helvetica-Bold', textColor=rojo_motsur, alignment=2)
+
+    # Cabecera superior: cuadro rojo MOTSUR + título PROFORMA
+    badge_motsur = Table([[Paragraph("MOTSUR", est_motsur)]], colWidths=[1.45 * inch], rowHeights=[0.34 * inch])
+    badge_motsur.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), rojo_motsur),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+    ]))
+
+    cab_top = Table(
+        [[badge_motsur, Paragraph("PROFORMA", est_prof_tit)]],
+        colWidths=[2.0 * inch, 5.5 * inch]
+    )
+    cab_top.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.5, azul_oscuro),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+    ]))
+    elementos.append(cab_top)
+    elementos.append(Spacer(1, 14))
+
+    # Bloque de datos generales de la proforma
+    fecha_str = proforma_data['fecha'].strftime("%d/%m/%Y") if hasattr(proforma_data['fecha'], 'strftime') else str(proforma_data['fecha'])
+    datos_grid = [
+        [
+            Paragraph("CLIENTE:", est_lbl),
+            Paragraph(str(proforma_data['cliente']), est_val),
+            Paragraph("FECHA:", est_lbl),
+            Paragraph(fecha_str, est_val),
+        ],
+        [
+            Paragraph("TELÉFONO:", est_lbl),
+            Paragraph(str(proforma_data['telefono']), est_val),
+            Paragraph("ORDEN:", est_lbl),
+            Paragraph(str(proforma_data['orden']), est_val),
+        ],
+        [
+            Paragraph("RESPONSABLE:", est_lbl),
+            Paragraph(str(proforma_data['responsable']), est_val),
+            Paragraph("", est_lbl),
+            Paragraph("", est_val),
+        ],
+    ]
+
+    t_meta = Table(datos_grid, colWidths=[1.05 * inch, 3.05 * inch, 0.9 * inch, 2.5 * inch])
+    t_meta.setStyle(TableStyle([
+        ('BOX', (0, 0), (-1, -1), 0.75, borde_gris),
+        ('INNERGRID', (0, 0), (-1, -1), 0.5, borde_gris),
+        ('BACKGROUND', (0, 0), (0, -1), azul_claro),
+        ('BACKGROUND', (2, 0), (2, 1), azul_claro),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('SPAN', (1, 2), (3, 2)),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+    ]))
+    elementos.append(t_meta)
+    elementos.append(Spacer(1, 16))
+
+    # Tabla de detalle de ítems
+    encabezados = [
+        Paragraph("CÓDIGO", est_th),
+        Paragraph("DESCRIPCIÓN", est_th),
+        Paragraph("CANTIDAD", est_th),
+        Paragraph("PRECIO SIN IVA", est_th),
+        Paragraph("TOTAL", est_th),
+    ]
+    filas_items = [encabezados]
+    total_general = 0.0
+
+    for item in proforma_data['items']:
+        cant = float(item['cantidad'])
+        precio = float(item['precio_sin_iva'])
+        subtotal = cant * precio
+        total_general += subtotal
+
+        cant_txt = f"{cant:,.3f} UN".replace(",", " ").replace(".", ",") if not cant.is_integer() else f"{int(cant)},000 UN"
+        filas_items.append([
+            Paragraph(str(item['codigo']), est_td_c),
+            Paragraph(str(item['descripcion']), est_td_l),
+            Paragraph(cant_txt, est_td_c),
+            Paragraph(f"${precio:,.2f}", est_td_r),
+            Paragraph(f"${subtotal:,.2f}", est_td_r),
+        ])
+
+    t_items = Table(
+        filas_items,
+        colWidths=[1.15 * inch, 2.95 * inch, 1.15 * inch, 1.15 * inch, 1.1 * inch]
+    )
+    t_items.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), azul_oscuro),
+        ('BOX', (0, 0), (-1, -1), 0.75, borde_gris),
+        ('INNERGRID', (0, 0), (-1, -1), 0.5, borde_gris),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    elementos.append(t_items)
+    elementos.append(Spacer(1, 16))
+
+    # Pie: Nota a la izquierda + Cuadro TOTAL SIN IVA a la derecha
+    nota_texto = Paragraph(
+        "NOTA: PRECIOS SUJETOS A CAMBIOS.<br/>* TODOS LOS PRECIOS SE PRESENTAN SIN IVA (VALOR NETO SAP).",
+        est_nota
+    )
+    caja_total = Table(
+        [[Paragraph("TOTAL SIN IVA:", est_tot_lbl), Paragraph(f"${total_general:,.2f}", est_tot_val)]],
+        colWidths=[1.45 * inch, 1.25 * inch]
+    )
+    caja_total.setStyle(TableStyle([
+        ('BOX', (0, 0), (-1, -1), 1.0, azul_oscuro),
+        ('BACKGROUND', (0, 0), (-1, -1), azul_claro),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 7),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+
+    fila_pie = Table([[nota_texto, caja_total]], colWidths=[4.8 * inch, 2.7 * inch])
+    fila_pie.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+    ]))
+    elementos.append(fila_pie)
+
+    return elementos
+
+def generar_pdf(datos, secciones_activas, lista_imgs, proforma_data=None):
     l = LBL
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -239,12 +389,17 @@ def generar_pdf(datos, secciones_activas, lista_imgs):
         [Paragraph(datos['realizador'], est_firma), Paragraph(datos['tecnico'], est_firma)]
     ], colWidths=[3.7 * inch, 3.7 * inch])
     story.append(t_firmas)
+
+    # --- HOJA ADICIONAL DE COTIZACIÓN / PROFORMA ---
+    if proforma_data and proforma_data.get("activa"):
+        story.append(PageBreak())
+        story.extend(construir_hoja_proforma(proforma_data))
     
     doc.build(story, onFirstPage=agregar_marca_agua, onLaterPages=agregar_marca_agua)
     buffer.seek(0)
     return buffer.read()
 
-def generar_txt_contenido(datos, secciones_activas):
+def generar_txt_contenido(datos, secciones_activas, proforma_data=None):
     l = LBL
     titulo_txt = obtener_titulos_por_tipo(datos['tipo_reporte_original'])
     fac_txt = "STOCK" if str(datos['factura']).strip() in ["0", "nan", ""] else datos['factura']
@@ -270,6 +425,21 @@ def generar_txt_contenido(datos, secciones_activas):
     
     for tit, cont in secciones_activas:
         txt += f"--- {tit} ---\n{cont}\n\n"
+
+    if proforma_data and proforma_data.get("activa"):
+        fecha_str = proforma_data['fecha'].strftime("%d/%m/%Y") if hasattr(proforma_data['fecha'], 'strftime') else str(proforma_data['fecha'])
+        txt += "--- COTIZACIÓN / PROFORMA ---\n"
+        txt += f"Solicitante / Cliente: {proforma_data['cliente']}\n"
+        txt += f"Fecha: {fecha_str}\n"
+        txt += f"Teléfono: {proforma_data['telefono']}\n"
+        txt += f"Orden #: {proforma_data['orden']}\n"
+        txt += f"Responsable: {proforma_data['responsable']}\n"
+        total_prof = 0.0
+        for item in proforma_data['items']:
+            sub = float(item['cantidad']) * float(item['precio_sin_iva'])
+            total_prof += sub
+            txt += f"- [{item['codigo']}] {item['descripcion']} | Cant: {item['cantidad']} | Precio sin IVA: ${float(item['precio_sin_iva']):.2f} | Total: ${sub:.2f}\n"
+        txt += f"TOTAL SIN IVA: ${total_prof:.2f}\n\n"
 
     txt += f"Atentamente,\n{datos['realizador']}\nCoordinador Postventa"
     return txt
@@ -388,6 +558,63 @@ if uploaded_files:
 
 st.markdown("---")
 
+# --- OPCIÓN DE COTIZACIÓN / PROFORMA EN NUEVA HOJA ---
+st.markdown("### 💼 Cotización / Proforma (Hoja adicional al final)")
+inc_cotizacion = st.checkbox("Incluir hoja de Cotización / Proforma al final del informe", value=False)
+
+proforma_payload = {"activa": False, "items": []}
+
+if inc_cotizacion:
+    with st.container(border=True):
+        st.markdown("#### ⚙️ Configuración y Valores de Cotización")
+        cp1, cp2 = st.columns(2)
+        with cp1:
+            prof_cliente = st.text_input("Solicitante / Cliente", value=f_cliente, key="prof_cli")
+            prof_fecha = st.date_input("Fecha", value=f_fec_rep, key="prof_fec")
+            prof_telefono = st.text_input("Teléfono", value="", key="prof_tel")
+        with cp2:
+            prof_orden = st.text_input("Orden #", value=orden_id.strip(), key="prof_ord")
+            prof_responsable = st.text_input("Responsable", value=f_tecnico, key="prof_resp")
+
+        st.markdown("#### Detalle")
+        num_items_prof = st.number_input("Cantidad de ítems a cotizar", min_value=1, max_value=10, value=1, step=1, key="prof_n_items")
+
+        items_prof = []
+        for idx_i in range(int(num_items_prof)):
+            if num_items_prof > 1:
+                st.markdown(f"**Ítem #{idx_i + 1}**")
+            ci1, ci2, ci3, ci4 = st.columns([1.3, 2.5, 1.0, 1.3])
+            with ci1:
+                mat_cod = st.text_input("Material", value=f_codigo if idx_i == 0 else "", key=f"prof_mat_{idx_i}")
+            with ci2:
+                mat_desc = st.text_input("Descripción", value=f_repuesto if idx_i == 0 else "", key=f"prof_desc_{idx_i}")
+            with ci3:
+                mat_cant = st.number_input("Cantidad", min_value=0.001, value=float(f_cantidad) if idx_i == 0 else 1.0, step=1.0, key=f"prof_cant_{idx_i}")
+            with ci4:
+                mat_precio = st.number_input("Precio Sin IVA (Valor Neto SAP)", min_value=0.0, value=0.0, step=1.0, format="%.2f", key=f"prof_prec_{idx_i}")
+
+            items_prof.append({
+                "codigo": mat_cod,
+                "descripcion": mat_desc,
+                "cantidad": mat_cant,
+                "precio_sin_iva": mat_precio,
+            })
+
+        total_sin_iva_preview = sum(float(x["cantidad"]) * float(x["precio_sin_iva"]) for x in items_prof)
+        st.info(f"**TOTAL SIN IVA:** ${total_sin_iva_preview:,.2f}")
+
+        proforma_payload = {
+            "activa": True,
+            "cliente": prof_cliente,
+            "fecha": prof_fecha,
+            "telefono": prof_telefono,
+            "orden": prof_orden,
+            "responsable": prof_responsable,
+            "items": items_prof,
+        }
+
+st.markdown("---")
+
 if st.button("💾 GENERAR ARCHIVOS (PDF Y TXT)", use_container_width=True):
     with st.spinner("Generando documentos..."):
         imgs_procesadas_es = []
@@ -445,8 +672,8 @@ if st.button("💾 GENERAR ARCHIVOS (PDF Y TXT)", use_container_width=True):
             "cantidad": f_cantidad
         }
 
-        st.session_state.pdf_es = generar_pdf(datos_es, secciones_es, imgs_procesadas_es)
-        st.session_state.txt_es = generar_txt_contenido(datos_es, secciones_es)
+        st.session_state.pdf_es = generar_pdf(datos_es, secciones_es, imgs_procesadas_es, proforma_data=proforma_payload)
+        st.session_state.txt_es = generar_txt_contenido(datos_es, secciones_es, proforma_data=proforma_payload)
         
         st.success("✅ ¡Los archivos PDF y TXT fueron generados exitosamente!")
 
